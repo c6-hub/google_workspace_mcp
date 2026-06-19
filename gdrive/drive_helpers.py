@@ -175,6 +175,34 @@ def format_permission_info(permission: Dict[str, Any]) -> str:
     return base
 
 
+def format_owners_info(owners: Optional[List[Dict[str, Any]]]) -> str:
+    """
+    Format the owners list from a Drive file resource for inline display.
+
+    Args:
+        owners: List of owner objects (displayName, emailAddress) from the
+                Drive API. Empty/None for Shared Drive files, where the drive
+                owns the file rather than a person.
+
+    Returns:
+        str: A ", Owner: ..." fragment (empty string when no owners are present).
+    """
+    parts = []
+    for owner in owners or []:
+        name = owner.get("displayName", "")
+        email = owner.get("emailAddress", "")
+        if name and email:
+            parts.append(f"{name} <{email}>")
+        elif name:
+            parts.append(name)
+        elif email:
+            parts.append(email)
+    if not parts:
+        return ""
+    label = "Owner" if len(parts) == 1 else "Owners"
+    return f", {label}: {', '.join(parts)}"
+
+
 # Precompiled regex patterns for Drive query detection
 DRIVE_QUERY_PATTERNS = [
     re.compile(r'\b\w+\s*(=|!=|>|<)\s*[\'"].*?[\'"]', re.IGNORECASE),  # field = 'value'
@@ -233,6 +261,7 @@ def build_drive_list_params(
         fields = (
             "nextPageToken, files(id, name, mimeType, webViewLink, iconLink,"
             " modifiedTime, createdTime, size, driveId,"
+            " owners(displayName, emailAddress),"
             " lastModifyingUser(displayName, emailAddress)"
             f"{permission_fields})"
         )

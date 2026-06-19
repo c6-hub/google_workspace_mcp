@@ -48,6 +48,7 @@ from gdrive.drive_helpers import (
     _stream_url_with_validation,
     build_drive_list_params,
     check_public_link_permission,
+    format_owners_info,
     format_permission_info,
     get_drive_image_url,
     resolve_drive_item,
@@ -193,6 +194,8 @@ async def search_drive_files(
                     last_edited_by_str = ""
             else:
                 last_edited_by_str = ""
+            # Owner(s) — empty for Shared Drive files (the drive owns the file)
+            owner_str = format_owners_info(item.get("owners"))
             # Anyone-with-link permission role (reader/commenter/writer)
             anyone_role_str = ""
             for perm in item.get("permissions", []):
@@ -209,7 +212,7 @@ async def search_drive_files(
             formatted_files_text_parts.append(
                 f'- Name: "{item["name"]}" (ID: {item["id"]}, Type: {item["mimeType"]}{size_str}'
                 f"{created_str}, Modified: {item.get('modifiedTime', 'N/A')}"
-                f"{last_edited_by_str}{anyone_role_str})"
+                f"{owner_str}{last_edited_by_str}{anyone_role_str})"
                 f" Link: {item.get('webViewLink', '#')}"
             )
         else:
@@ -635,6 +638,7 @@ async def list_drive_items(
         corpora=corpora,
         page_token=page_token,
         detailed=detailed,
+        include_permissions=detailed,
         order_by=order_by,
     )
 
@@ -671,10 +675,20 @@ async def list_drive_items(
                     last_edited_by_str = ""
             else:
                 last_edited_by_str = ""
+            # Owner(s) — empty for Shared Drive files (the drive owns the file)
+            owner_str = format_owners_info(item.get("owners"))
+            # Anyone-with-link permission role (reader/commenter/writer)
+            anyone_role_str = ""
+            for perm in item.get("permissions", []):
+                if perm.get("type") == "anyone":
+                    anyone_role_str = (
+                        f", Anyone with link: {perm.get('role', 'unknown')}"
+                    )
+                    break
             formatted_items_text_parts.append(
                 f'- Name: "{item["name"]}" (ID: {item["id"]}, Type: {item["mimeType"]}{size_str}'
                 f"{created_str}, Modified: {item.get('modifiedTime', 'N/A')}"
-                f"{last_edited_by_str}{drive_id_str})"
+                f"{owner_str}{last_edited_by_str}{anyone_role_str}{drive_id_str})"
                 f" Link: {item.get('webViewLink', '#')}"
             )
         else:

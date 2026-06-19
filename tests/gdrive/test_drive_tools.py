@@ -411,6 +411,7 @@ def _make_file(
     created: str | None = None,
     last_modifying_user: dict | None = None,
     permissions: list | None = None,
+    owners: list | None = None,
 ) -> dict:
     item = {
         "id": file_id,
@@ -429,6 +430,8 @@ def _make_file(
         item["lastModifyingUser"] = last_modifying_user
     if permissions is not None:
         item["permissions"] = permissions
+    if owners is not None:
+        item["owners"] = owners
     return item
 
 
@@ -485,6 +488,7 @@ def test_build_params_detailed_true_includes_extra_fields():
     assert "driveId" in params["fields"]
     assert "createdTime" in params["fields"]
     assert "lastModifyingUser" in params["fields"]
+    assert "owners" in params["fields"]
     assert "permissions" not in params["fields"]
 
 
@@ -816,7 +820,38 @@ async def test_search_detailed_true_requests_extra_api_fields():
     assert "size" in call_kwargs["fields"]
     assert "createdTime" in call_kwargs["fields"]
     assert "lastModifyingUser" in call_kwargs["fields"]
+    assert "owners" in call_kwargs["fields"]
     assert "permissions" in call_kwargs["fields"]
+
+
+@pytest.mark.asyncio
+async def test_search_detailed_shows_owners():
+    """detailed=True shows owner displayName and email."""
+    mock_service = Mock()
+    mock_service.files().list().execute.return_value = {
+        "files": [
+            _make_file(
+                "f1",
+                "Doc",
+                "application/vnd.google-apps.document",
+                owners=[
+                    {
+                        "displayName": "Dana Owner",
+                        "emailAddress": "dana@example.com",
+                    }
+                ],
+            )
+        ]
+    }
+
+    result = await _unwrap(search_drive_files)(
+        service=mock_service,
+        user_google_email="user@example.com",
+        query="doc",
+        detailed=True,
+    )
+
+    assert "Owner: Dana Owner <dana@example.com>" in result
 
 
 @pytest.mark.asyncio
@@ -1020,6 +1055,42 @@ async def test_list_detailed_true_shows_created_and_last_editor(mock_resolve_fol
 
 @pytest.mark.asyncio
 @patch("gdrive.drive_tools.resolve_folder_id", new_callable=AsyncMock)
+async def test_list_detailed_true_shows_owners_and_anyone_role(mock_resolve_folder):
+    """detailed=True surfaces owners and the anyone-with-link role in list output."""
+    mock_resolve_folder.return_value = "resolved_root"
+    mock_service = Mock()
+    mock_service.files().list().execute.return_value = {
+        "files": [
+            _make_file(
+                "id5",
+                "Shared Report",
+                "application/vnd.google-apps.document",
+                owners=[
+                    {
+                        "displayName": "Erin Owner",
+                        "emailAddress": "erin@example.com",
+                    }
+                ],
+                permissions=[
+                    {"id": "anyoneWithLink", "type": "anyone", "role": "commenter"},
+                ],
+            ),
+        ]
+    }
+
+    result = await _unwrap(list_drive_items)(
+        service=mock_service,
+        user_google_email="user@example.com",
+        folder_id="root",
+        detailed=True,
+    )
+
+    assert "Owner: Erin Owner <erin@example.com>" in result
+    assert "Anyone with link: commenter" in result
+
+
+@pytest.mark.asyncio
+@patch("gdrive.drive_tools.resolve_folder_id", new_callable=AsyncMock)
 async def test_list_detailed_true_requests_extra_api_fields(mock_resolve_folder):
     """detailed=True passes full fields string to the Drive API."""
     mock_resolve_folder.return_value = "resolved_root"
@@ -1038,7 +1109,9 @@ async def test_list_detailed_true_requests_extra_api_fields(mock_resolve_folder)
     assert "webViewLink" in call_kwargs["fields"]
     assert "size" in call_kwargs["fields"]
     assert "driveId" in call_kwargs["fields"]
-    assert "permissions" not in call_kwargs["fields"]
+    assert "owners" in call_kwargs["fields"]
+    # detailed=True now requests permissions so link-sharing roles can be surfaced
+    assert "permissions" in call_kwargs["fields"]
 
 
 @pytest.mark.asyncio
