@@ -2432,6 +2432,198 @@ async def move_sheet_rows(
     return text_output
 
 
+@server.tool(
+    title="Insert Rows",
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=True,
+    ),
+)
+@handle_http_errors("insert_rows", service_type="sheets")
+@require_google_service("sheets", "sheets_write")
+async def insert_rows(
+    service,
+    user_google_email: str,
+    spreadsheet_id: str,
+    row_index: int,
+    num_rows: int = 1,
+    sheet_name: Optional[str] = None,
+    inherit_from_before: bool = True,
+) -> str:
+    """
+    Inserts one or more blank rows at a given position, shifting existing rows
+    down. Wraps the Sheets API InsertDimensionRequest (dimension=ROWS).
+
+    row_index is 0-based (matching the Sheets API): row_index=0 inserts above
+    the first row, row_index=5 inserts before the sixth row. If no sheet name is
+    provided, the first sheet is used.
+
+    Args:
+        user_google_email (str): The user's Google email address. Required.
+        spreadsheet_id (str): The ID of the spreadsheet. Required.
+        row_index (int): 0-based row position to insert at. Existing rows at and
+            below this index shift down. Required.
+        num_rows (int): Number of blank rows to insert. Defaults to 1.
+        sheet_name (Optional[str]): Name of the sheet to insert into. Defaults to
+            the first sheet.
+        inherit_from_before (bool): Whether the new rows inherit their properties
+            (formatting) from the row before them; if False, they inherit from
+            the row after. Forced to False when inserting at row_index=0 (there
+            is no preceding row to inherit from). Defaults to True.
+
+    Returns:
+        str: Confirmation of the inserted rows.
+    """
+    logger.info(
+        f"[insert_rows] Invoked. Email: '{user_google_email}', "
+        f"Spreadsheet: {spreadsheet_id}, Sheet: {sheet_name}, "
+        f"row_index: {row_index}, num_rows: {num_rows}"
+    )
+
+    if row_index < 0:
+        raise UserInputError("row_index must be a non-negative (0-based) integer.")
+    if num_rows < 1:
+        raise UserInputError("num_rows must be a positive integer.")
+
+    spreadsheet = await asyncio.to_thread(
+        service.spreadsheets()
+        .get(
+            spreadsheetId=spreadsheet_id,
+            fields="sheets(properties(sheetId,title))",
+        )
+        .execute
+    )
+    sheets = spreadsheet.get("sheets", [])
+    target_sheet = _select_sheet(sheets, sheet_name)
+    sheet_id = target_sheet["properties"]["sheetId"]
+    resolved_name = target_sheet["properties"].get("title", "Sheet1")
+
+    # inheritFromBefore cannot be true when inserting at the very top: there is
+    # no preceding row to inherit properties from (the API rejects it).
+    inherit = inherit_from_before and row_index > 0
+
+    request_body = {
+        "requests": [
+            {
+                "insertDimension": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "dimension": "ROWS",
+                        "startIndex": row_index,
+                        "endIndex": row_index + num_rows,
+                    },
+                    "inheritFromBefore": inherit,
+                }
+            }
+        ]
+    }
+
+    await asyncio.to_thread(
+        service.spreadsheets()
+        .batchUpdate(spreadsheetId=spreadsheet_id, body=request_body)
+        .execute
+    )
+
+    text_output = (
+        f"Successfully inserted {num_rows} row(s) at row index {row_index} "
+        f"(0-based) in sheet '{resolved_name}' of spreadsheet {spreadsheet_id} "
+        f"for {user_google_email}."
+    )
+
+    logger.info(f"[insert_rows] Inserted {num_rows} row(s) for {user_google_email}")
+    return text_output
+
+
+@server.tool(
+    title="Copy Formatting",
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=True,
+    ),
+)
+@handle_http_errors("copy_formatting", service_type="sheets")
+@require_google_service("sheets", "sheets_write")
+async def copy_formatting(
+    service,
+    user_google_email: str,
+    spreadsheet_id: str,
+    source_range: str,
+    destination_range: str,
+) -> str:
+    """
+    Copies only the formatting (not values or formulas) from a source range onto
+    a destination range. Wraps the Sheets API CopyPasteRequest with
+    pasteType=PASTE_FORMAT.
+
+    Both ranges are A1-style and may include a sheet name (e.g., "Sheet1!A1:C5").
+    If no sheet name is provided, the first sheet is used. The formatting is
+    tiled across the destination range following the Sheets API's normal
+    paste-orientation rules.
+
+    Args:
+        user_google_email (str): The user's Google email address. Required.
+        spreadsheet_id (str): The ID of the spreadsheet. Required.
+        source_range (str): A1-style range to copy formatting from. Required.
+        destination_range (str): A1-style range to apply the formatting to.
+            Required.
+
+    Returns:
+        str: Confirmation of the copied formatting.
+    """
+    logger.info(
+        "[copy_formatting] Invoked. Email: '%s', Spreadsheet: %s, "
+        "Source: %s, Destination: %s",
+        user_google_email,
+        spreadsheet_id,
+        source_range,
+        destination_range,
+    )
+
+    metadata = await asyncio.to_thread(
+        service.spreadsheets()
+        .get(
+            spreadsheetId=spreadsheet_id,
+            fields="sheets(properties(sheetId,title))",
+        )
+        .execute
+    )
+    sheets = metadata.get("sheets", [])
+    source_grid = _parse_a1_range(source_range, sheets)
+    destination_grid = _parse_a1_range(destination_range, sheets)
+
+    request_body = {
+        "requests": [
+            {
+                "copyPaste": {
+                    "source": source_grid,
+                    "destination": destination_grid,
+                    "pasteType": "PASTE_FORMAT",
+                    "pasteOrientation": "NORMAL",
+                }
+            }
+        ]
+    }
+
+    await asyncio.to_thread(
+        service.spreadsheets()
+        .batchUpdate(spreadsheetId=spreadsheet_id, body=request_body)
+        .execute
+    )
+
+    text_output = (
+        f"Successfully copied formatting from '{source_range}' to "
+        f"'{destination_range}' in spreadsheet {spreadsheet_id} "
+        f"for {user_google_email}."
+    )
+
+    logger.info(f"[copy_formatting] Copied formatting for {user_google_email}")
+    return text_output
+
+
 # Create comment management tools for sheets
 _comment_tools = create_comment_tools("spreadsheet", "spreadsheet_id")
 

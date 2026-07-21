@@ -87,6 +87,8 @@ sheets:
     - get_spreadsheet_info
     - format_sheet_range
     - list_sheet_tables
+    - insert_rows
+    - copy_formatting
   complete:
     - create_sheet
     - append_table_rows
