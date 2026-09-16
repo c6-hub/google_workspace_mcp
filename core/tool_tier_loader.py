@@ -194,3 +194,60 @@ def resolve_tools_from_tier(
     )
 
     return tools, sorted(service_names)
+
+
+TIER_ORDER: List[str] = ["core", "extended", "complete"]
+MAX_TOOL_TIER_ENV = "WORKSPACE_MCP_MAX_TOOL_TIER"
+
+
+def apply_tool_tier_ceiling(
+    requested_tier: Optional[str], ceiling: Optional[str]
+) -> Optional[str]:
+    """Clamp the effective tool tier to an operator-pinned ceiling.
+
+    Operators set ``WORKSPACE_MCP_MAX_TOOL_TIER`` so that no other knob (the
+    ``--tool-tier`` CLI flag, the legacy Docker ``TOOL_TIER`` variable, or
+    ``WORKSPACE_MCP_TOOL_TIER``) can silently widen the tool surface.
+
+    Args:
+        requested_tier: Tier resolved from CLI/env, or None when no tier was
+            requested (which normally means "load every tool").
+        ceiling: Raw ceiling value, or None/empty when no ceiling is set.
+
+    Returns:
+        The effective tier. Without a ceiling, ``requested_tier`` unchanged.
+        With a ceiling: ``ceiling`` when nothing was requested or the request
+        is wider than the ceiling, otherwise ``requested_tier``.
+
+    Raises:
+        ValueError: If the ceiling is set but is not a known tier (fail closed:
+            a typo must not disable the guard).
+    """
+    if ceiling is None or not ceiling.strip():
+        return requested_tier
+
+    normalized_ceiling = ceiling.strip().lower()
+    if normalized_ceiling not in TIER_ORDER:
+        raise ValueError(
+            f"invalid {MAX_TOOL_TIER_ENV} {ceiling!r}; expected one of {TIER_ORDER}"
+        )
+
+    if requested_tier is None:
+        logger.info(
+            "%s=%s: no tool tier requested, using the ceiling",
+            MAX_TOOL_TIER_ENV,
+            normalized_ceiling,
+        )
+        return normalized_ceiling
+
+    if TIER_ORDER.index(requested_tier) > TIER_ORDER.index(normalized_ceiling):
+        logger.error(
+            "Requested tool tier '%s' exceeds %s=%s; clamping to '%s'",
+            requested_tier,
+            MAX_TOOL_TIER_ENV,
+            normalized_ceiling,
+            normalized_ceiling,
+        )
+        return normalized_ceiling
+
+    return requested_tier

@@ -36,10 +36,12 @@ EXPOSE ${PORT:-8000}
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
     CMD sh -c 'curl -f http://localhost:${PORT:-8000}/health || exit 1'
 
-# Set environment variables for Python startup args
-ENV TOOL_TIER=""
-ENV TOOLS=""
-
-# Use entrypoint for the base command and CMD for args
-ENTRYPOINT ["/bin/sh", "-c"]
-CMD ["uv run main.py --transport streamable-http ${TOOL_TIER:+--tool-tier \"$TOOL_TIER\"} ${TOOLS:+--tools $TOOLS}"]
+# c6-hub SEC-07: tool selection is configured ONLY through the WORKSPACE_MCP_*
+# env vars that main.py already reads (WORKSPACE_MCP_TOOL_TIER,
+# WORKSPACE_MCP_TOOLS, WORKSPACE_MCP_PERMISSIONS, WORKSPACE_MCP_READ_ONLY) plus
+# the WORKSPACE_MCP_MAX_TOOL_TIER ceiling. The legacy TOOL_TIER / TOOLS vars used
+# to be expanded into --tool-tier / --tools CLI flags here, and a CLI flag beats
+# WORKSPACE_MCP_TOOL_TIER: a stale TOOL_TIER=extended in a deploy .env silently
+# widened production to 93 tools (audit 2026-09-15). They are no longer read.
+ENTRYPOINT ["uv", "run", "main.py"]
+CMD ["--transport", "streamable-http"]

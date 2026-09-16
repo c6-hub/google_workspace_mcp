@@ -539,8 +539,11 @@ docker run -p 8000:8000 -v $(pwd):/app \
   workspace-mcp --transport streamable-http
 
 # With tool selection via environment variables
-docker run -e TOOL_TIER=core workspace-mcp
-docker run -e TOOLS="gmail drive calendar" workspace-mcp
+docker run -e WORKSPACE_MCP_TOOL_TIER=core workspace-mcp
+docker run -e WORKSPACE_MCP_TOOLS="gmail,drive,calendar" workspace-mcp
+# Pin a ceiling no other flag/env can exceed (c6-hub fork)
+docker run -e WORKSPACE_MCP_MAX_TOOL_TIER=core workspace-mcp
+# (The legacy TOOL_TIER / TOOLS image variables are no longer read.)
 ```
 
 **Available Services**: `gmail` • `drive` • `calendar` • `docs` • `sheets` • `forms` • `tasks` • `contacts` • `chat` • `search`
