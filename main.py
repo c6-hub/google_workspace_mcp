@@ -436,6 +436,19 @@ def main():
             )
             sys.exit(1)
 
+    # Operator-pinned tier ceiling (c6-hub SEC-07): applied AFTER every other tier
+    # source (--tool-tier flag, legacy Docker TOOL_TIER, WORKSPACE_MCP_TOOL_TIER)
+    # so none of them can widen the tool surface past it. Invalid values fail closed.
+    from core.tool_tier_loader import MAX_TOOL_TIER_ENV, apply_tool_tier_ceiling
+
+    try:
+        args.tool_tier = apply_tool_tier_ceiling(
+            args.tool_tier, os.getenv(MAX_TOOL_TIER_ENV)
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}.", file=sys.stderr)
+        sys.exit(1)
+
     # Validate mutually exclusive flags (settings can come from CLI flags or WORKSPACE_MCP_* env vars).
     if args.permissions and args.read_only:
         print(

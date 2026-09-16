@@ -271,6 +271,54 @@ def _parse_allowed_redirect_uris(value: Optional[str]) -> Optional[List[str]]:
     return uris or None
 
 
+def _check_dcr_redirect_uris(redirect_uris, allowed_patterns: List[str]) -> None:
+    """Reject a Dynamic Client Registration whose redirect URIs are not allowlisted.
+
+    FastMCP's OAuth proxy only checks ``allowed_client_redirect_uris`` later, at
+    ``/authorize``; ``POST /register`` still stores any client (HTTP 201). This
+    rejects such registrations up front with RFC 7591 ``invalid_redirect_uri``
+    (HTTP 400), so a public server does not accumulate attacker-registered
+    clients and the allowlist is visible at the registration step.
+
+    Raises:
+        RegistrationError: when no redirect URI is supplied or any supplied URI
+            does not match an allowed pattern.
+    """
+    from fastmcp.server.auth.redirect_validation import validate_redirect_uri
+    from mcp.server.auth.provider import RegistrationError
+
+    uris = list(redirect_uris or [])
+    if not uris:
+        raise RegistrationError(
+            error="invalid_redirect_uri",
+            error_description="redirect_uris is required by this server",
+        )
+    for uri in uris:
+        if not validate_redirect_uri(
+            redirect_uri=uri, allowed_patterns=allowed_patterns
+        ):
+            logger.warning(
+                "OAuth 2.1: DCR rejected, redirect_uri not allowlisted: %s", uri
+            )
+            raise RegistrationError(
+                error="invalid_redirect_uri",
+                error_description="redirect_uri is not allowed by this server",
+            )
+
+
+def _install_dcr_redirect_allowlist(provider, allowed_patterns: List[str]) -> None:
+    """Wrap ``provider.register_client`` with :func:`_check_dcr_redirect_uris`."""
+    original_register_client = provider.register_client
+
+    async def register_client(client_info):
+        _check_dcr_redirect_uris(
+            getattr(client_info, "redirect_uris", None), allowed_patterns
+        )
+        await original_register_client(client_info)
+
+    provider.register_client = register_client
+
+
 def set_transport_mode(mode: str):
     """Sets the transport mode for the server."""
     _set_transport_mode(mode)
@@ -601,6 +649,10 @@ def configure_server_for_http():
                     jwt_signing_key=jwt_signing_key,
                     allowed_client_redirect_uris=allowed_client_redirect_uris,
                 )
+                if allowed_client_redirect_uris:
+                    _install_dcr_redirect_allowlist(
+                        provider, allowed_client_redirect_uris
+                    )
                 if provider.client_registration_options is not None:
                     # Keep protocol-level auth limited to base identity scopes, but
                     # allow dynamically registered MCP clients to request any scope
