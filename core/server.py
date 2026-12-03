@@ -295,6 +295,12 @@ def configure_server_for_http():
     transport_mode = get_transport_mode()
 
     if transport_mode != "streamable-http":
+        if os.getenv("WORKSPACE_MCP_ALLOWED_DOMAINS") is not None:
+            logger.warning(
+                "WORKSPACE_MCP_ALLOWED_DOMAINS is ignored in %s mode (it applies to "
+                "OAuth 2.1 sign-ins over streamable-http only).",
+                transport_mode,
+            )
         return
 
     # Use centralized OAuth configuration
@@ -304,6 +310,15 @@ def configure_server_for_http():
 
     # Check if OAuth 2.1 is enabled via centralized config
     oauth21_enabled = config.is_oauth21_enabled()
+
+    # Optional sign-in domain restriction (fail closed: a set-but-invalid value
+    # raises here, before the server starts).
+    from auth.domain_restriction import (
+        ALLOWED_DOMAINS_ENV,
+        get_allowed_domains_from_env,
+    )
+
+    allowed_domains = get_allowed_domains_from_env()
 
     if oauth21_enabled:
         if not config.is_configured():
@@ -559,6 +574,11 @@ def configure_server_for_http():
 
             # Check if external OAuth provider is configured
             if config.is_external_oauth21_provider():
+                if allowed_domains is not None:
+                    raise RuntimeError(
+                        f"{ALLOWED_DOMAINS_ENV} is not supported with the external "
+                        "OAuth 2.1 provider mode; refusing to start."
+                    )
                 # External OAuth mode: use custom provider that handles ya29.* access tokens
                 from auth.external_oauth_provider import ExternalOAuthProvider
 
@@ -590,7 +610,7 @@ def configure_server_for_http():
                         "OAuth 2.1: restricting DCR client redirect URIs to allowlist: %s",
                         allowed_client_redirect_uris,
                     )
-                provider = GoogleProvider(
+                provider_kwargs = dict(
                     client_id=config.client_id,
                     client_secret=config.client_secret,
                     base_url=config.get_oauth_base_url(),
@@ -601,6 +621,20 @@ def configure_server_for_http():
                     jwt_signing_key=jwt_signing_key,
                     allowed_client_redirect_uris=allowed_client_redirect_uris,
                 )
+                if allowed_domains is not None:
+                    from auth.domain_restriction import (
+                        DomainRestrictedGoogleProvider,
+                    )
+
+                    provider = DomainRestrictedGoogleProvider(
+                        allowed_domains=allowed_domains, **provider_kwargs
+                    )
+                    logger.info(
+                        "OAuth 2.1: sign-ins restricted to Google Workspace domain(s): %s",
+                        ", ".join(sorted(allowed_domains)),
+                    )
+                else:
+                    provider = GoogleProvider(**provider_kwargs)
                 if provider.client_registration_options is not None:
                     # Keep protocol-level auth limited to base identity scopes, but
                     # allow dynamically registered MCP clients to request any scope
@@ -630,6 +664,11 @@ def configure_server_for_http():
             )
             raise
     else:
+        if allowed_domains is not None:
+            raise RuntimeError(
+                f"{ALLOWED_DOMAINS_ENV} requires OAuth 2.1 (MCP_ENABLE_OAUTH21=true); "
+                "refusing to start without it."
+            )
         logger.info(
             "OAuth 2.0 legacy mode - streamable HTTP defaults to loopback unless "
             "WORKSPACE_MCP_HOST is explicitly set."
